@@ -1,0 +1,838 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="referrer" content="no-referrer">
+  <title>車旅軌跡メモ</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --primary: #2563eb;
+      --danger: #ef4444;
+      --amber: #f59e0b;
+      --surface: #ffffff;
+      --bg: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #1e293b;
+      --muted: #64748b;
+      --nav-h: 56px;
+      --header-h: 52px;
+    }
+
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Yu Gothic UI', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    #app {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      height: 100%;
+    }
+
+    /* ── Header ── */
+    #header {
+      background: var(--primary);
+      color: #fff;
+      height: calc(var(--header-h) + env(safe-area-inset-top));
+      padding: calc(env(safe-area-inset-top) + 10px) 16px 10px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      flex-shrink: 0;
+      box-shadow: 0 2px 8px rgba(0,0,0,.25);
+      z-index: 1000;
+    }
+    #header h1 { font-size: 17px; font-weight: 700; letter-spacing: -0.3px; }
+
+    #rec-badge {
+      display: none;
+      align-items: center;
+      gap: 5px;
+      background: var(--danger);
+      border-radius: 20px;
+      padding: 3px 10px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    #rec-badge.on { display: flex; }
+    .rec-dot {
+      width: 7px; height: 7px;
+      background: #fff; border-radius: 50%;
+      animation: blink 1s infinite;
+    }
+    @keyframes blink { 0%,100% { opacity:1 } 50% { opacity:.2 } }
+
+    /* ── Content ── */
+    #content {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+    }
+
+    #map { width: 100%; height: 100%; }
+
+    /* ── History panel ── */
+    #history-panel {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: var(--bg);
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
+      z-index: 100;
+    }
+    #history-panel.on { display: block; }
+    #history-panel h2 {
+      font-size: 15px; font-weight: 700;
+      margin-bottom: 12px; color: var(--muted);
+      text-transform: uppercase; letter-spacing: .5px;
+    }
+
+    .route-card {
+      background: var(--surface);
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 10px;
+      box-shadow: 0 1px 4px rgba(0,0,0,.08);
+    }
+    .rc-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 4px;
+    }
+    .rc-name { font-weight: 700; font-size: 15px; flex: 1; padding-right: 8px; }
+    .rc-date { font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .rc-memo { font-size: 13px; color: var(--muted); margin-bottom: 8px; line-height: 1.45; }
+    .rc-dist {
+      display: inline-flex; align-items: center; gap: 3px;
+      font-size: 12px; font-weight: 600;
+      background: #eff6ff; color: var(--primary);
+      padding: 2px 9px; border-radius: 20px;
+      margin-bottom: 10px;
+    }
+    .rc-actions { display: flex; gap: 8px; }
+    .btn-show {
+      flex: 1; padding: 9px 0;
+      background: var(--primary); color: #fff;
+      border: none; border-radius: 10px;
+      font-size: 13px; font-weight: 700; cursor: pointer;
+    }
+    .btn-del {
+      padding: 9px 14px;
+      background: #fee2e2; color: var(--danger);
+      border: none; border-radius: 10px;
+      font-size: 13px; font-weight: 700; cursor: pointer;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 56px 24px;
+      color: var(--muted);
+    }
+    .empty-state .ei { font-size: 52px; margin-bottom: 14px; }
+    .empty-state p { font-size: 14px; line-height: 1.6; }
+
+    /* ── Map Controls ── */
+    .mc {
+      position: absolute;
+      z-index: 500;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    #mc-right {
+      right: 12px;
+      bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 16px);
+    }
+    #mc-left {
+      left: 12px;
+      bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 16px);
+    }
+
+    .fab {
+      width: 48px; height: 48px;
+      border-radius: 50%; border: none;
+      background: var(--surface);
+      box-shadow: 0 2px 10px rgba(0,0,0,.2);
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 20px;
+      transition: transform .1s;
+      -webkit-user-select: none; user-select: none;
+    }
+    .fab:active { transform: scale(.9); }
+    .fab.rec {
+      width: 56px; height: 56px;
+      background: var(--danger); color: #fff; font-size: 22px;
+    }
+    .fab.rec.on {
+      background: #7f1d1d;
+      animation: rpulse 1.8s infinite;
+    }
+    @keyframes rpulse {
+      0%   { box-shadow: 0 0 0 0   rgba(239,68,68,.7); }
+      70%  { box-shadow: 0 0 0 14px rgba(239,68,68,0); }
+      100% { box-shadow: 0 0 0 0   rgba(239,68,68,0); }
+    }
+    .fab.pin.on { background: var(--amber); color: #fff; }
+
+    #pin-hint {
+      display: none;
+      position: absolute;
+      top: 12px; left: 50%;
+      transform: translateX(-50%);
+      background: var(--amber);
+      color: #fff;
+      padding: 7px 16px;
+      border-radius: 20px;
+      font-size: 13px; font-weight: 600;
+      z-index: 500;
+      box-shadow: 0 2px 8px rgba(0,0,0,.2);
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    #pin-hint.on { display: block; }
+
+    /* ── Bottom Nav ── */
+    #bottom-nav {
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      padding-bottom: env(safe-area-inset-bottom);
+      flex-shrink: 0;
+      z-index: 1000;
+    }
+    .nav-btn {
+      flex: 1;
+      padding: 8px 0 6px;
+      border: none; background: none;
+      cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; gap: 2px;
+      color: var(--muted);
+      font-size: 10px; font-weight: 600;
+      transition: color .2s;
+    }
+    .nav-btn .ni { font-size: 22px; }
+    .nav-btn.on { color: var(--primary); }
+
+    /* ── Modals ── */
+    .overlay {
+      display: none;
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,.45);
+      z-index: 2000;
+      align-items: flex-end;
+    }
+    .overlay.on { display: flex; }
+
+    .sheet {
+      background: var(--surface);
+      border-radius: 22px 22px 0 0;
+      padding: 0 18px calc(22px + env(safe-area-inset-bottom));
+      width: 100%;
+      max-height: 88vh;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      animation: slideUp .28s cubic-bezier(.32,.72,0,1);
+    }
+    @keyframes slideUp { from { transform:translateY(110%) } to { transform:translateY(0) } }
+
+    .sheet-handle {
+      width: 40px; height: 4px;
+      background: var(--border);
+      border-radius: 2px;
+      margin: 14px auto 18px;
+    }
+    .sheet h3 { font-size: 18px; font-weight: 800; margin-bottom: 18px; }
+
+    .fg { margin-bottom: 14px; }
+    .fg label {
+      display: block;
+      font-size: 12px; font-weight: 700;
+      color: var(--muted); margin-bottom: 6px;
+      text-transform: uppercase; letter-spacing: .4px;
+    }
+    .fg input, .fg textarea {
+      width: 100%;
+      padding: 11px 13px;
+      border: 1.5px solid var(--border);
+      border-radius: 11px;
+      font-size: 15px; font-family: inherit;
+      color: var(--text); background: var(--bg);
+      outline: none;
+      transition: border-color .2s;
+      -webkit-appearance: none;
+    }
+    .fg input:focus, .fg textarea:focus { border-color: var(--primary); }
+    .fg textarea { resize: vertical; min-height: 80px; line-height: 1.5; }
+
+    .photo-area {
+      border: 2px dashed var(--border);
+      border-radius: 11px;
+      padding: 20px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 14px;
+      position: relative;
+      overflow: hidden;
+      transition: border-color .2s;
+    }
+    .photo-area:active { border-color: var(--amber); }
+    .photo-area input[type="file"] {
+      position: absolute; inset: 0;
+      opacity: 0; cursor: pointer;
+      width: 100%; height: 100%;
+    }
+    #pin-photo-preview {
+      width: 100%; border-radius: 10px;
+      margin-top: 10px; display: none;
+    }
+
+    .sheet-actions { display: flex; gap: 10px; margin-top: 18px; }
+    .btn-ok {
+      flex: 1; padding: 15px 0;
+      background: var(--primary); color: #fff;
+      border: none; border-radius: 13px;
+      font-size: 15px; font-weight: 800; cursor: pointer;
+    }
+    .btn-cancel {
+      flex: 1; padding: 15px 0;
+      background: var(--bg); color: var(--text);
+      border: 1.5px solid var(--border);
+      border-radius: 13px;
+      font-size: 15px; font-weight: 600; cursor: pointer;
+    }
+
+    /* ── Pin Popup ── */
+    .leaflet-popup-content-wrapper {
+      border-radius: 14px !important;
+      box-shadow: 0 4px 24px rgba(0,0,0,.15) !important;
+      padding: 0 !important;
+      overflow: hidden;
+    }
+    .leaflet-popup-content { margin: 0 !important; }
+    .pp {
+      padding: 14px;
+      min-width: 200px;
+    }
+    .pp h4 { font-size: 15px; font-weight: 700; margin-bottom: 6px; }
+    .pp p { font-size: 13px; color: var(--muted); margin-bottom: 8px; line-height: 1.45; }
+    .pp img { width: 100%; border-radius: 8px; margin-bottom: 8px; display: block; }
+    .pp-del {
+      width: 100%; padding: 8px 0;
+      background: #fee2e2; color: var(--danger);
+      border: none; border-radius: 8px;
+      font-size: 13px; font-weight: 700; cursor: pointer;
+    }
+
+    /* ── Toast ── */
+    #toast {
+      position: fixed;
+      bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 14px);
+      left: 50%;
+      transform: translateX(-50%) translateY(10px);
+      background: #1e293b; color: #fff;
+      padding: 9px 20px;
+      border-radius: 24px;
+      font-size: 13px; font-weight: 600;
+      z-index: 3000;
+      opacity: 0;
+      transition: opacity .25s, transform .25s;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    #toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+<div id="app">
+
+  <header id="header">
+    <h1>🚗 車旅軌跡メモ</h1>
+    <div id="rec-badge"><div class="rec-dot"></div>REC</div>
+  </header>
+
+  <div id="content">
+    <div id="map"></div>
+
+    <!-- History -->
+    <div id="history-panel">
+      <h2>保存されたルート</h2>
+      <div id="route-list"></div>
+    </div>
+
+    <!-- Map controls right -->
+    <div class="mc" id="mc-right">
+      <button class="fab" id="locate-btn" title="現在地">📍</button>
+      <button class="fab rec" id="rec-btn" title="記録">▶️</button>
+    </div>
+
+    <!-- Map controls left -->
+    <div class="mc" id="mc-left">
+      <button class="fab pin" id="pin-btn" title="ピン">📌</button>
+    </div>
+
+    <div id="pin-hint">📌 地図をタップしてピンを追加</div>
+  </div>
+
+  <nav id="bottom-nav">
+    <button class="nav-btn on" id="nav-map" onclick="switchTab('map')">
+      <span class="ni">🗺️</span><span>地図</span>
+    </button>
+    <button class="nav-btn" id="nav-hist" onclick="switchTab('hist')">
+      <span class="ni">📋</span><span>履歴</span>
+    </button>
+  </nav>
+</div>
+
+<!-- Save Route Modal -->
+<div class="overlay" id="save-modal">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <h3>ルートを保存</h3>
+    <div class="fg">
+      <label>ルート名</label>
+      <input id="r-name" type="text" placeholder="例：東京→箱根ドライブ">
+    </div>
+    <div class="fg">
+      <label>日付</label>
+      <input id="r-date" type="date">
+    </div>
+    <div class="fg">
+      <label>メモ</label>
+      <textarea id="r-memo" placeholder="走行中の思い出や気づきを記録..."></textarea>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn-cancel" id="save-cancel-btn">キャンセル</button>
+      <button class="btn-ok" onclick="saveRoute()">保存する</button>
+    </div>
+  </div>
+</div>
+
+<!-- Pin Modal -->
+<div class="overlay" id="pin-modal" onclick="onOverlayClick(event,'pin-modal')">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <h3>📌 ピンメモを追加</h3>
+    <div class="fg">
+      <label>場所名</label>
+      <input id="p-name" type="text" placeholder="例：道の駅 富士川楽座">
+    </div>
+    <div class="fg">
+      <label>メモ</label>
+      <textarea id="p-text" placeholder="感想や気づきなど..."></textarea>
+    </div>
+    <div class="fg">
+      <label>写真（任意）</label>
+      <div class="photo-area">
+        📷 タップして写真を選択
+        <input type="file" accept="image/*" id="p-photo" onchange="onPhotoSelect(event)">
+      </div>
+      <img id="pin-photo-preview" alt="プレビュー">
+    </div>
+    <div class="sheet-actions">
+      <button class="btn-cancel" onclick="closeModal('pin-modal')">キャンセル</button>
+      <button class="btn-ok" onclick="savePin()">保存する</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// ══════════════════════════════════════════
+//  State
+// ══════════════════════════════════════════
+let map;
+let isRec = false;
+let isPinMode = false;
+let watchId = null;
+let track = [];
+let trackLine = null;
+let posMarker = null;
+let pendingLatLng = null;
+let pendingPhoto = null;
+let displayedLine = null;
+let pinMarkers = {};
+let currentTab = 'map';
+
+// ══════════════════════════════════════════
+//  Init
+// ══════════════════════════════════════════
+function init() {
+  map = L.map('map', { zoomControl: false })
+         .setView([35.6812, 139.7671], 12);
+
+  L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', {
+    attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院</a>',
+    maxZoom: 18
+  }).addTo(map);
+
+  L.control.zoom({ position: 'topright' }).addTo(map);
+  map.on('click', onMapClick);
+  loadPins();
+}
+
+// ══════════════════════════════════════════
+//  Tab
+// ══════════════════════════════════════════
+function switchTab(tab) {
+  currentTab = tab;
+  const onHist = tab === 'hist';
+  document.getElementById('history-panel').classList.toggle('on', onHist);
+  document.getElementById('mc-right').style.display = onHist ? 'none' : '';
+  document.getElementById('mc-left').style.display  = onHist ? 'none' : '';
+  if (onHist && isPinMode) togglePinMode(false);
+  document.getElementById('pin-hint').classList.toggle('on', isPinMode && !onHist);
+  document.getElementById('nav-map').classList.toggle('on', !onHist);
+  document.getElementById('nav-hist').classList.toggle('on',  onHist);
+  if (onHist) renderHistory();
+}
+
+// ══════════════════════════════════════════
+//  Locate
+// ══════════════════════════════════════════
+document.getElementById('locate-btn').addEventListener('click', () => {
+  if (!navigator.geolocation) { toast('位置情報が使えません'); return; }
+  navigator.geolocation.getCurrentPosition(
+    p => { map.setView([p.coords.latitude, p.coords.longitude], 15); updatePos(p.coords); },
+    ()  => toast('位置情報の取得に失敗しました'),
+    { enableHighAccuracy: true }
+  );
+});
+
+function updatePos({ latitude: lat, longitude: lng }) {
+  if (posMarker) {
+    posMarker.setLatLng([lat, lng]);
+  } else {
+    const ic = L.divIcon({
+      className: '',
+      html: `<div style="width:16px;height:16px;background:#2563eb;border:3px solid #fff;
+             border-radius:50%;box-shadow:0 0 0 4px rgba(37,99,235,.25)"></div>`,
+      iconSize: [16,16], iconAnchor: [8,8]
+    });
+    posMarker = L.marker([lat, lng], { icon: ic }).addTo(map);
+  }
+}
+
+// ══════════════════════════════════════════
+//  Recording
+// ══════════════════════════════════════════
+document.getElementById('rec-btn').addEventListener('click', () => {
+  isRec ? stopRec() : startRec();
+});
+
+function startRec() {
+  if (!navigator.geolocation) { toast('位置情報が使えません'); return; }
+  if (isPinMode) togglePinMode(false);
+
+  isRec = true; track = [];
+  if (trackLine) { map.removeLayer(trackLine); trackLine = null; }
+  trackLine = L.polyline([], { color:'#ef4444', weight:5, opacity:.85 }).addTo(map);
+
+  const btn = document.getElementById('rec-btn');
+  btn.textContent = '⏹️'; btn.classList.add('on');
+  document.getElementById('rec-badge').classList.add('on');
+
+  watchId = navigator.geolocation.watchPosition(
+    p => {
+      const { latitude: lat, longitude: lng } = p.coords;
+      track.push({ lat, lng, ts: Date.now() });
+      trackLine.addLatLng([lat, lng]);
+      updatePos(p.coords);
+      if (track.length === 1) map.setView([lat, lng], 16);
+    },
+    e => toast('GPS エラー: ' + e.message),
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
+  );
+  toast('記録を開始しました');
+}
+
+function stopRec() {
+  if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+  isRec = false;
+  const btn = document.getElementById('rec-btn');
+  btn.textContent = '▶️'; btn.classList.remove('on');
+  document.getElementById('rec-badge').classList.remove('on');
+
+  if (track.length < 2) {
+    toast('記録ポイントが不足しています');
+    if (trackLine) { map.removeLayer(trackLine); trackLine = null; }
+    return;
+  }
+  const today = new Date().toISOString().split('T')[0];
+  document.getElementById('r-date').value = today;
+  document.getElementById('r-name').value = '';
+  document.getElementById('r-memo').value = '';
+  openModal('save-modal');
+}
+
+function saveRoute() {
+  const name = document.getElementById('r-name').value.trim() || '無名のルート';
+  const date = document.getElementById('r-date').value;
+  const memo = document.getElementById('r-memo').value.trim();
+  const route = { id: Date.now(), name, date, memo, points: track };
+
+  const routes = getRoutes();
+  routes.push(route);
+  try { localStorage.setItem('car_routes', JSON.stringify(routes)); }
+  catch(e) { toast('容量不足: 古いルートを削除してください'); return; }
+
+  closeModal('save-modal');
+  if (trackLine) trackLine.setStyle({ color:'#2563eb', weight:4, opacity:.7 });
+  track = [];
+  toast(`「${name}」を保存しました`);
+}
+
+// Cancel save → discard polyline
+document.getElementById('save-cancel-btn').addEventListener('click', () => {
+  closeModal('save-modal');
+  if (trackLine) { map.removeLayer(trackLine); trackLine = null; }
+  track = [];
+});
+
+// ══════════════════════════════════════════
+//  Pin Mode
+// ══════════════════════════════════════════
+document.getElementById('pin-btn').addEventListener('click', () => {
+  togglePinMode(!isPinMode);
+});
+
+function togglePinMode(on) {
+  isPinMode = on;
+  document.getElementById('pin-btn').classList.toggle('on', on);
+  document.getElementById('pin-hint').classList.toggle('on', on && currentTab === 'map');
+}
+
+function onMapClick(e) {
+  if (!isPinMode || isRec || currentTab !== 'map') return;
+  pendingLatLng = e.latlng;
+  pendingPhoto  = null;
+  document.getElementById('p-name').value  = '';
+  document.getElementById('p-text').value  = '';
+  document.getElementById('p-photo').value = '';
+  document.getElementById('pin-photo-preview').style.display = 'none';
+  togglePinMode(false);
+  openModal('pin-modal');
+}
+
+async function onPhotoSelect(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const raw = await readFile(file);
+  pendingPhoto = await compressImg(raw, 900, .72);
+  const prev = document.getElementById('pin-photo-preview');
+  prev.src = pendingPhoto;
+  prev.style.display = 'block';
+}
+
+function savePin() {
+  if (!pendingLatLng) return;
+  const name = document.getElementById('p-name').value.trim() || '無名の場所';
+  const text = document.getElementById('p-text').value.trim();
+  const pin = { id: Date.now(), lat: pendingLatLng.lat, lng: pendingLatLng.lng, name, text, photo: pendingPhoto };
+
+  const pins = getPins();
+  pins.push(pin);
+  try { localStorage.setItem('car_pins', JSON.stringify(pins)); }
+  catch(e) {
+    toast('容量不足: 写真付きピンが多すぎます');
+    // Save without photo
+    pin.photo = null;
+    pins[pins.length - 1] = pin;
+    localStorage.setItem('car_pins', JSON.stringify(pins));
+  }
+  addPinMarker(pin);
+  closeModal('pin-modal');
+  toast(`「${name}」を保存しました`);
+}
+
+function addPinMarker(pin) {
+  const ic = L.divIcon({
+    className: '',
+    html: `<div style="font-size:30px;line-height:1;
+           filter:drop-shadow(0 2px 4px rgba(0,0,0,.4));
+           transform:translateX(-50%) translateY(-100%)">📌</div>`,
+    iconSize:[30,30], iconAnchor:[15,30]
+  });
+  const photoHtml = pin.photo
+    ? `<img src="${pin.photo}" alt="">`
+    : '';
+  const textHtml = pin.text
+    ? `<p>${esc(pin.text)}</p>`
+    : '';
+  const popup = `<div class="pp">
+    <h4>${esc(pin.name)}</h4>
+    ${photoHtml}${textHtml}
+    <button class="pp-del" onclick="delPin(${pin.id})">🗑️ このピンを削除</button>
+  </div>`;
+  const m = L.marker([pin.lat, pin.lng], { icon: ic })
+    .bindPopup(popup, { maxWidth:300, closeButton:false })
+    .addTo(map);
+  pinMarkers[pin.id] = m;
+}
+
+function delPin(id) {
+  if (!confirm('このピンを削除しますか？')) return;
+  const pins = getPins().filter(p => p.id !== id);
+  localStorage.setItem('car_pins', JSON.stringify(pins));
+  if (pinMarkers[id]) { map.removeLayer(pinMarkers[id]); delete pinMarkers[id]; }
+  toast('ピンを削除しました');
+}
+
+function loadPins() {
+  getPins().forEach(addPinMarker);
+}
+
+// ══════════════════════════════════════════
+//  History
+// ══════════════════════════════════════════
+function renderHistory() {
+  const routes = getRoutes().slice().reverse();
+  const el = document.getElementById('route-list');
+  if (!routes.length) {
+    el.innerHTML = `<div class="empty-state">
+      <div class="ei">🗺️</div>
+      <p>保存されたルートはまだありません。<br>地図画面でGPS記録を開始しましょう！</p>
+    </div>`;
+    return;
+  }
+  el.innerHTML = routes.map(r => {
+    const dist = calcDist(r.points);
+    const pts  = r.points.length;
+    return `<div class="route-card">
+      <div class="rc-top">
+        <div class="rc-name">${esc(r.name)}</div>
+        <div class="rc-date">${r.date || ''}</div>
+      </div>
+      ${r.memo ? `<div class="rc-memo">${esc(r.memo)}</div>` : ''}
+      <div class="rc-dist">📏 ${dist} · ${pts}ポイント</div>
+      <div class="rc-actions">
+        <button class="btn-show" onclick="showRoute(${r.id})">🗺️ 地図で表示</button>
+        <button class="btn-del"  onclick="delRoute(${r.id})">🗑️</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function showRoute(id) {
+  const route = getRoutes().find(r => r.id === id);
+  if (!route?.points?.length) return;
+  if (displayedLine) { map.removeLayer(displayedLine); }
+  const lls = route.points.map(p => [p.lat, p.lng]);
+  displayedLine = L.polyline(lls, { color:'#2563eb', weight:5, opacity:.85 }).addTo(map);
+
+  // Start/End markers
+  const mkIcon = (label, bg) => L.divIcon({
+    className:'',
+    html:`<div style="background:${bg};color:#fff;padding:3px 7px;border-radius:8px;
+          font-size:11px;font-weight:700;white-space:nowrap;
+          box-shadow:0 2px 6px rgba(0,0,0,.25)">${label}</div>`,
+    iconAnchor:[0,0]
+  });
+  L.marker(lls[0],           { icon: mkIcon('START','#22c55e'), zIndexOffset:10 }).addTo(map);
+  L.marker(lls[lls.length-1],{ icon: mkIcon('GOAL', '#ef4444'), zIndexOffset:10 }).addTo(map);
+
+  map.fitBounds(displayedLine.getBounds(), { padding:[40,40] });
+  switchTab('map');
+  toast(`「${route.name}」を表示しています`);
+}
+
+function delRoute(id) {
+  if (!confirm('このルートを削除しますか？')) return;
+  localStorage.setItem('car_routes', JSON.stringify(getRoutes().filter(r => r.id !== id)));
+  renderHistory();
+  toast('ルートを削除しました');
+}
+
+// ══════════════════════════════════════════
+//  Storage
+// ══════════════════════════════════════════
+const getRoutes = () => { try { return JSON.parse(localStorage.getItem('car_routes')||'[]'); } catch{return [];} };
+const getPins   = () => { try { return JSON.parse(localStorage.getItem('car_pins')  ||'[]'); } catch{return [];} };
+
+// ══════════════════════════════════════════
+//  Modal helpers
+// ══════════════════════════════════════════
+function openModal(id)  { document.getElementById(id).classList.add('on'); }
+function closeModal(id) { document.getElementById(id).classList.remove('on'); }
+function onOverlayClick(e, id) { if (e.target === e.currentTarget) closeModal(id); }
+
+// ══════════════════════════════════════════
+//  Toast
+// ══════════════════════════════════════════
+let _tid;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('on');
+  clearTimeout(_tid);
+  _tid = setTimeout(() => el.classList.remove('on'), 2600);
+}
+
+// ══════════════════════════════════════════
+//  Utils
+// ══════════════════════════════════════════
+function esc(s) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+function calcDist(pts) {
+  if (!pts || pts.length < 2) return '0 m';
+  let d = 0;
+  for (let i = 1; i < pts.length; i++) d += hav(pts[i-1], pts[i]);
+  return d < 1 ? `${Math.round(d*1000)} m` : `${d.toFixed(2)} km`;
+}
+
+function hav(a, b) {
+  const R = 6371, dLat = (b.lat-a.lat)*Math.PI/180, dLng = (b.lng-a.lng)*Math.PI/180;
+  const x = Math.sin(dLat/2)**2 + Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLng/2)**2;
+  return R*2*Math.atan2(Math.sqrt(x), Math.sqrt(1-x));
+}
+
+function readFile(file) {
+  return new Promise(res => {
+    const r = new FileReader();
+    r.onload = e => res(e.target.result);
+    r.readAsDataURL(file);
+  });
+}
+
+function compressImg(dataUrl, maxW=900, q=.72) {
+  return new Promise(res => {
+    const img = new Image();
+    img.onload = () => {
+      const ratio = Math.min(1, maxW/img.width);
+      const c = document.createElement('canvas');
+      c.width  = Math.round(img.width  * ratio);
+      c.height = Math.round(img.height * ratio);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      res(c.toDataURL('image/jpeg', q));
+    };
+    img.src = dataUrl;
+  });
+}
+
+// ══════════════════════════════════════════
+//  Start
+// ══════════════════════════════════════════
+init();
+</script>
+</body>
+</html>
